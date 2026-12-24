@@ -1,0 +1,91 @@
+// Lee el código impreso con Tesseract (corre en el teléfono: las fotos no salen de ahí).
+import { buscarCodigo } from './codigo.js';
+
+const SCRIPT = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+const BLOQUE = '6', DISPERSO = '11';
+let preparando = null;
+let cola = Promise.resolve();
+
+function cargarScript() {
+  if (globalThis.Tesseract) return Promise.resolve();
+  return new Promise((ok, mal) => {
+    const s = document.createElement('script');
+    s.src = SCRIPT;
+    s.onload = ok;
+    s.onerror = () => { s.remove(); mal(new Error('No se pudo descargar el lector')); };
+    document.head.append(s);
+  });
+}
+
+export function prepararLector() {
+  preparando ??= (async () => {
+    await cargarScript();
+    const w = await globalThis.Tesseract.createWorker('eng', 1);
+    await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabc0123456789/*-• ' });
+    return w;
+  })().catch((e) => { preparando = null; throw e; });
+  return preparando;
+}
+
+function reconocer(lienzo, modo) {
+  const turno = cola.then(async () => {
+    const w = await prepararLector();
+    await w.setParameters({ tessedit_pageseg_mode: modo });
+    return (await w.recognize(lienzo)).data.text;
+  });
+  cola = turno.catch(() => {});
+  return turno;
+}
+
+// Recorta, agranda, pasa a grises y estira el contraste. invertir = letra clara sobre fondo oscuro.
+export function preparar(fuente, r, anchoFinal, invertir) {
+  const c = document.createElement('canvas');
+  c.width = Math.round(anchoFinal);
+  c.height = Math.max(1, Math.round((anchoFinal * r.h) / r.w));
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(fuente, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
+  const img = g.getImageData(0, 0, c.width, c.height), p = img.data;
+  const histo = new Uint32Array(256), total = p.length / 4;
+  for (let i = 0; i < p.length; i += 4) {
+    const v = (p[i] * 77 + p[i + 1] * 150 + p[i + 2] * 29) >> 8;
+    p[i] = v; histo[v]++;
+  }
+  let min = 0, max = 255, suma = 0;
+  while (min < 254 && (suma += histo[min]) < total * 0.01) min++;
+  suma = 0;
+  while (max > min + 1 && (suma += histo[max]) < total * 0.01) max--;
+  for (let i = 0; i < p.length; i += 4) {
+    let v = Math.max(0, Math.min(255, ((p[i] - min) * 255) / (max - min)));
+    if (invertir) v = 255 - v;
+    p[i] = p[i + 1] = p[i + 2] = v;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+// marco = rectángulo de la carta en píxeles de la fuente. El código va abajo a la izquierda.
+export async function leerMarco(fuente, ancho, alto, marco, indice) {
+  const x = Math.max(0, marco.x - marco.w * 0.02), y = Math.max(0, marco.y + marco.h * 0.9);
+  const r = { x, y, w: Math.min(ancho - x, marco.w * 0.56), h: Math.min(alto - y, marco.h * 0.125) };
+  if (r.w < 20 || r.h < 8) return null;
+  for (const invertir of [true, false]) {
+    const hallado = buscarCodigo(await reconocer(preparar(fuente, r, 1100, invertir), BLOQUE), indice);
+    if (hallado) return hallado;
+  }
+  return null;
+}
+
+// Foto suelta: no se sabe dónde quedó la carta, así que se recorre por zonas.
+export async function leerFoto(fuente, w, h, indice) {
+  const zonas = [
+    { x: 0, y: h * 0.5, w: w * 0.6, h: h * 0.5 }, { x: 0, y: 0, w, h },
+    { x: 0, y: h * 0.75, w: w * 0.5, h: h * 0.25 }, { x: w * 0.1, y: h * 0.55, w: w * 0.45, h: h * 0.3 },
+  ];
+  for (const z of zonas) for (const invertir of [true, false]) {
+    const escala = Math.min(2600 / z.w, 2600 / z.h, 3);
+    const hallado = buscarCodigo(await reconocer(preparar(fuente, z, z.w * escala, invertir), DISPERSO), indice);
+    if (hallado) return hallado;
+  }
+  return null;
+}
