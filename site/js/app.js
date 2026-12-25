@@ -33,9 +33,9 @@ function itemCarta(c, version = versiones(c)[0], detalle = codigo(c), monto = me
 }
 
 /* ---------- Escáner ---------- */
-let flujo = null, turno = 0, horizontal = false;
+let flujo = null, turno = 0, horizontal = false, leyendoFoto = false;
 const estado = (t) => { if ($('estado').textContent !== t) $('estado').textContent = t; };
-const AYUDA = 'Alineá la carta con el marco. El código tiene que quedar en el recuadro punteado.';
+const AYUDA = 'Centrá la carta en el marco. El código de abajo a la izquierda tiene que verse nítido.';
 
 function acomodarMarco() {
   const caja = $('escaner').getBoundingClientRect(), libre = caja.height - $('barra-escaner').offsetHeight;
@@ -140,6 +140,7 @@ $('foto').onchange = async (ev) => {
   const mio = turno;
   $('hallada').hidden = true;
   estado('Leyendo la foto…');
+  leyendoFoto = true;
   try {
     const foto = await createImageBitmap(archivo);
     const r = await leerFoto(foto, foto.width, foto.height, indice);
@@ -148,6 +149,7 @@ $('foto').onchange = async (ev) => {
     if (r) return mostrarHallada(r.cartas);
     estado('No encontré el código en la foto. Probá con una más cercana y derecha.');
   } catch { if (mio !== turno) return; estado('No pude leer esa foto. Probá con otra o revisá la conexión.'); }
+  finally { leyendoFoto = false; }
   $('reintentar').hidden = false;
 };
 
@@ -233,7 +235,8 @@ function navegar() {
 addEventListener('hashchange', navegar);
 addEventListener('resize', acomodarMarco);
 document.addEventListener('visibilitychange', () => {
-  if ($('escaner').hidden || !$('hallada').hidden) return;
+  // Al volver de la galería, la cámara no tiene que pisar la foto elegida.
+  if (leyendoFoto || $('escaner').hidden || !$('hallada').hidden) return;
   document.hidden ? apagarCamara() : encenderCamara();
 });
 
