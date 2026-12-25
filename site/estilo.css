@@ -45,3 +45,4 @@ dl { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
 .cabeza .sin-imagen { width: 40%; aspect-ratio: 63 / 88; border-radius: 8px; flex: none; }
 .item > .mini { flex: none; }
 .ancha li { flex-wrap: wrap; justify-content: flex-end; padding-bottom: 10px; } .ancha .item { flex: 1 0 100%; padding-bottom: 0; }
+.aviso { background: #fdf0d2; border-radius: 10px; padding: 10px 12px; font-size: 15px; }

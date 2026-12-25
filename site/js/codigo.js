@@ -34,18 +34,41 @@ function reconocerSet(letras, sets) {
 export function buscarCodigo(texto, indice) {
   const t = texto.toUpperCase().replace(/[|\\]/g, '/').replace(/[’'"°]/g, '*');
   const D = '[0-9OQDILSBZ]';
-  const conTotal = new RegExp(`(?:([A-Z0-9]{3})[^A-Z0-9/]{1,4})?(SP|R|T)?(${D}{1,3})\\s?([A-C*])?\\s?/\\s?(${D}{3})(?![0-9])`, 'g');
-  for (const m of t.matchAll(conTotal)) {
-    const [, letras, prefijo = '', n, variante = '', total] = m;
-    const base = `${prefijo}${Number(aDigitos(n))}/${Number(aDigitos(total))}`;
-    const r = elegir(indice, base, variante.toLowerCase(), reconocerSet(letras, indice.sets));
+  const conTotal = new RegExp(`(?:([A-Z0-9]{3})[^A-Z0-9/]{1,4})?(SP|R|T)?(${D}{1,3})\\s?([^\\s/])?\\s?/\\s?(${D}{3})(?![0-9])`, 'g');
+  for (let m; (m = conTotal.exec(t));) {
+    const [, letras, prefijo = '', n, signo = '', total] = m, num = Number(aDigitos(n)), de = Number(aDigitos(total));
+    let variante = /[A-C*]/.test(signo) ? signo : '';
+    // El asterisco de las firmadas es diminuto y suele leerse como otro signo (194*/166 -> 1947/166).
+    // Solo hay firmadas por encima del total del set, así que ahí cualquier signo de más es el asterisco.
+    if (signo && !/[A-C]/.test(signo) && num > de) variante = '*';
+    const r = (!signo || variante) && elegir(indice, `${prefijo}${num}/${de}`, variante.toLowerCase(), reconocerSet(letras, indice.sets));
     if (r) return r;
+    conTotal.lastIndex = m.index + 1;
   }
   // Las runas no llevan total (RAD R02): solo se aceptan con el set bien leído.
   for (const m of t.matchAll(/([A-Z0-9]{3})[^A-Z0-9/]{1,4}R([0-9O]{2})([A-C])?(?![A-Z0-9])/g)) {
     const set = reconocerSet(m[1], indice.sets);
     const r = set && elegir(indice, 'R' + Number(aDigitos(m[2])), (m[3] ?? '').toLowerCase(), set);
     if (r) return r;
+  }
+  return null;
+}
+
+// Cuando la ilustración ya dijo qué carta es, el set y el número alcanzan aunque el total salga borroso.
+// versiones: las cartas posibles. Devuelve lo mismo que buscarCodigo.
+export function confirmarCodigo(texto, versiones, indice) {
+  const exacto = buscarCodigo(texto, indice);
+  if (exacto && versiones.includes(exacto.cartas[0])) return exacto;
+  const t = texto.toUpperCase().replace(/[|\\]/g, '/').replace(/[’'"°]/g, '*'), sets = new Set(versiones.map((c) => c.set));
+  for (const m of t.matchAll(/([A-Z0-9]{3})[^A-Z0-9/]{1,4}([0-9OQDILSBZ]{3})([^\s/])?\s?\//g)) {
+    const set = reconocerSet(m[1], sets), num = Number(aDigitos(m[2]));
+    for (const c of versiones) {
+      const s = separarNumero(c.numero), [, n, de] = /^[A-Z]*(\d+)\/?(\d*)$/.exec(s?.base ?? '') ?? [];
+      if (c.set !== set || Number(n) !== num) continue;
+      const signo = m[3] ?? '', variante = /[A-C]/.test(signo) ? signo.toLowerCase() : signo && num > Number(de) ? '*' : '';
+      if (signo && !variante) continue;
+      return elegir(indice, s.base, variante, set);
+    }
   }
   return null;
 }
