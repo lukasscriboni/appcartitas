@@ -2,9 +2,36 @@
 import { buscarCodigo } from './codigo.js';
 
 const SCRIPT = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+const NUCLEO = 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1';
+const IDIOMA = 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int';
+const YA_BAJADO = 'escaner-cartas.lector-5.1.1';
 const BLOQUE = '6', DISPERSO = '11';
 let preparando = null;
 let cola = Promise.resolve();
+let avance = null; // porcentaje de la primera descarga; null si no hay que descargar
+
+export const porcentaje = () => avance;
+
+// Mismo control que hace Tesseract.js para elegir la variante rápida (SIMD).
+const conSimd = () => WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]));
+
+// Tesseract.js no informa cuánto lleva descargado. La primera vez se bajan antes las dos piezas
+// grandes contando los bytes; después las toma de la memoria del navegador.
+async function bajarPiezas(alAvanzar) {
+  const piezas = [[`${NUCLEO}/tesseract-core${conSimd() ? '-simd' : ''}-lstm.wasm.js`, 3938657], [`${IDIOMA}/eng.traineddata.gz`, 2952873]];
+  const total = piezas.reduce((t, [, n]) => t + n, 0);
+  let bajado = 0;
+  await Promise.all(piezas.map(async ([url]) => {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const lector = r.body.getReader();
+    for (let p; !(p = await lector.read()).done;) {
+      bajado += p.value.length;
+      avance = Math.min(99, Math.floor((bajado * 100) / total));
+      alAvanzar();
+    }
+  }));
+}
 
 function cargarScript() {
   if (globalThis.Tesseract) return Promise.resolve();
@@ -17,13 +44,20 @@ function cargarScript() {
   });
 }
 
-export function prepararLector() {
+export function prepararLector(alAvanzar = () => {}) {
   preparando ??= (async () => {
-    await cargarScript();
-    const w = await globalThis.Tesseract.createWorker('eng', 1);
+    let nuevo = true;
+    try { nuevo = !localStorage.getItem(YA_BAJADO); } catch { /* modo privado */ }
+    if (nuevo) avance = 0;
+    // Si falla la descarga con porcentaje, Tesseract.js la intenta por su cuenta.
+    await Promise.all([cargarScript(), nuevo && bajarPiezas(alAvanzar).catch(() => {})]);
+    avance = null;
+    alAvanzar();
+    const w = await globalThis.Tesseract.createWorker('eng', 1, { corePath: NUCLEO, langPath: IDIOMA });
     await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabc0123456789/*-• ' });
+    try { localStorage.setItem(YA_BAJADO, '1'); } catch { /* modo privado */ }
     return w;
-  })().catch((e) => { preparando = null; throw e; });
+  })().catch((e) => { preparando = null; avance = null; throw e; });
   return preparando;
 }
 

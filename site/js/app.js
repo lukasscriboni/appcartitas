@@ -1,5 +1,5 @@
 import { crearIndice, buscarTexto, otrasVersiones } from './codigo.js';
-import { prepararLector, leerMarco, leerFoto } from './lector.js';
+import { prepararLector, porcentaje, leerMarco, leerFoto } from './lector.js';
 import * as coleccion from './coleccion.js';
 
 const $ = (id) => document.getElementById(id);
@@ -33,10 +33,22 @@ function itemCarta(c, version = versiones(c)[0], detalle = codigo(c), monto = me
 }
 
 /* ---------- Escáner ---------- */
-let flujo = null, turno = 0, horizontal = false, leyendoFoto = false;
+let flujo = null, turno = 0, horizontal = false, leyendoFoto = false, esperandoLector = false;
 const estado = (t) => { if ($('estado').textContent !== t) $('estado').textContent = t; };
 const AYUDA = 'Centrá la carta en el marco. El código de abajo a la izquierda tiene que verse nítido.';
 
+// Prepara el lector y, si la pantalla lo está esperando, muestra cuánto falta.
+function mostrarAvance() {
+  if (!esperandoLector) return;
+  const p = porcentaje();
+  estado(p == null ? 'Preparando el lector…' : `Descargando el lector: ${p}%. Es solo la primera vez.`);
+}
+async function esperarLector() {
+  esperandoLector = true;
+  const listo = prepararLector(mostrarAvance);
+  mostrarAvance();
+  try { await listo; } finally { esperandoLector = false; }
+}
 function acomodarMarco() {
   const caja = $('escaner').getBoundingClientRect(), libre = caja.height - $('barra-escaner').offsetHeight;
   const razon = horizontal ? 88 / 63 : 63 / 88;
@@ -51,6 +63,7 @@ function marcoEnVideo() {
 }
 function apagarCamara() {
   turno++;
+  esperandoLector = false;
   flujo?.getTracks().forEach((t) => t.stop());
   flujo = null; video.srcObject = null;
   $('linterna').hidden = true; $('linterna').setAttribute('aria-pressed', 'false');
@@ -91,8 +104,7 @@ async function encenderCamara() {
 }
 async function escanear(mio) {
   if (!indice) return estado('Todavía no hay datos de cartas.');
-  estado('Preparando el lector. La primera vez tarda un poco…');
-  try { await prepararLector(); } catch {
+  try { await esperarLector(); } catch {
     if (mio === turno) { estado('No pude descargar el lector. Revisá la conexión y probá de nuevo.'); $('reintentar').hidden = false; }
     return;
   }
@@ -139,9 +151,11 @@ $('foto').onchange = async (ev) => {
   apagarCamara();
   const mio = turno;
   $('hallada').hidden = true;
-  estado('Leyendo la foto…');
   leyendoFoto = true;
   try {
+    await esperarLector();
+    if (mio !== turno) return;
+    estado('Leyendo la foto…');
     const foto = await createImageBitmap(archivo);
     const r = await leerFoto(foto, foto.width, foto.height, indice);
     foto.close();
@@ -255,4 +269,5 @@ async function iniciar() {
   }
 }
 iniciar();
+prepararLector(mostrarAvance).catch(() => {}); // desde el arranque, sin esperar a la cámara
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
