@@ -1,0 +1,25 @@
+name: Traer huellas
+on:
+  push:
+    branches: [traer-huellas]
+permissions:
+  contents: read
+jobs:
+  traer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - uses: actions/cache@v4
+        with:
+          path: .cache
+          key: huellas-lectura-${{ github.run_id }}
+          restore-keys: huellas-
+      - run: node scripts/bajar-datos.mjs | tail -1
+      - run: node scripts/bajar-huellas.mjs
+      - run: |
+          base64 -w 4000 site/datos/huellas.bin | sed 's/^/HB:/'
+          gzip -9c site/datos/cartas.json | base64 -w 4000 | sed 's/^/CJ:/'
