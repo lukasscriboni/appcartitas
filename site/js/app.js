@@ -1,12 +1,13 @@
-import { crearIndice, buscarTexto, otrasVersiones } from './codigo.js';
-import { prepararLector, porcentaje, leerMarco, leerFoto } from './lector.js';
+import { crearIndice, buscarTexto, otrasVersiones, nombreBase } from './codigo.js';
+import { prepararLector, lectorListo, porcentaje, leerMarco, leerFoto } from './lector.js';
+import { planos, abrirBase, buscarImagen, decidir, ANCHO_CARTA, BUSQUEDA_FOTO } from './imagen.js';
 import * as coleccion from './coleccion.js';
 
 const $ = (id) => document.getElementById(id);
 const vista = $('vista'), video = $('video');
 const NOMBRES = { Normal: 'Normal', Foil: 'Foil' };
 const dinero = (n) => (n == null ? 'Sin precio' : 'US$ ' + n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-let datos = null, indice = null, porId = new Map();
+let datos = null, indice = null, huellas = null, porId = new Map();
 
 // el('p', { class: 'x' }, 'texto', otroElemento): arma HTML sin interpretar texto ajeno.
 function el(tipo, atributos = {}, ...hijos) {
@@ -35,7 +36,7 @@ function itemCarta(c, version = versiones(c)[0], detalle = codigo(c), monto = me
 /* ---------- Escáner ---------- */
 let flujo = null, turno = 0, horizontal = false, leyendoFoto = false, esperandoLector = false;
 const estado = (t) => { if ($('estado').textContent !== t) $('estado').textContent = t; };
-const AYUDA = 'Centrá la carta en el marco. El código de abajo a la izquierda tiene que verse nítido.';
+const AYUDA = 'Centrá la carta en el marco, sin reflejos y con buena luz.';
 
 // Prepara el lector y, si la pantalla lo está esperando, muestra cuánto falta.
 function mostrarAvance() {
@@ -102,27 +103,62 @@ async function encenderCamara() {
   try { await video.play(); } catch { /* cambió de pantalla mientras abría */ }
   if (mio === turno) escanear(mio);
 }
+// Marco de la carta con el lado corto primero; en horizontal la carta está girada.
+function buscarEnImagen(fuente, m, invertida, posiciones) {
+  const corto = Math.min(m.w, m.h), largo = Math.max(m.w, m.h), k = ANCHO_CARTA / corto, borde = posiciones ? 0 : 0.15 * largo;
+  const w = Math.round((m.w + 2 * borde) * k), h = Math.round((m.h + 2 * borde) * k);
+  lienzo.width = w; lienzo.height = h;
+  const g = lienzo.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(fuente, m.x - borde, m.y - borde, m.w + 2 * borde, m.h + 2 * borde, 0, 0, w, h);
+  const img = planos(g.getImageData(0, 0, w, h).data, w, h);
+  const giro = (horizontal ? Math.PI / 2 : 0) + (invertida ? Math.PI : 0);
+  return decidir(buscarImagen(img, { cx: w / 2, cy: h / 2, an: corto * k, al: largo * k, giro }, huellas, posiciones && { posiciones }), (id) => nombreBase(porId.get(id)));
+}
+const lienzo = document.createElement('canvas');
+// Primero las que más se parecen; después, las demás versiones con el mismo nombre.
+const versionesDe = (v) => [...new Set([...v.ids.map((id) => porId.get(id)), ...datos.cartas.filter((c) => nombreBase(c) === v.nombre)])];
+
 async function escanear(mio) {
   if (!indice) return estado('Todavía no hay datos de cartas.');
-  try { await esperarLector(); } catch {
-    if (mio === turno) { estado('No pude descargar el lector. Revisá la conexión y probá de nuevo.'); $('reintentar').hidden = false; }
-    return;
-  }
-  let anterior = null, vacias = 0;
-  while (mio === turno) {
-    if (video.videoWidth) {
-      let r = null;
-      try { r = await leerMarco(video, video.videoWidth, video.videoHeight, marcoEnVideo(), indice); } catch (e) { console.error(e); }
-      if (mio !== turno) return;
-      // Dos lecturas iguales antes de dar la carta por buena: un dígito mal leído es otra carta.
-      if (r && r.clave === anterior) return mostrarHallada(r.cartas);
-      if (r) { anterior = r.clave; vacias = 0; estado('Leyendo… no muevas el teléfono.'); }
-      else if (++vacias > 2) { anterior = null; estado(vacias > 14 ? 'No logro leer el código. Buscá más luz, evitá el reflejo o escribilo en Buscar.' : AYUDA); }
+  let fallo = false;
+  esperandoLector = true;
+  mostrarAvance();
+  prepararLector(mostrarAvance).catch(() => { fallo = true; }).finally(() => { if (mio === turno) esperandoLector = false; });
+  let codigoAnterior = null, vista = null, vecesVista = 0, intentos = 0, vacias = 0;
+  for (let vuelta = 0; mio === turno; vuelta++) {
+    await new Promise((ok) => setTimeout(ok, 80));
+    if (mio !== turno) return;
+    if (fallo && !huellas) { estado('No pude descargar el lector. Revisá la conexión y probá de nuevo.'); $('reintentar').hidden = false; return; }
+    if (!video.videoWidth) continue;
+    // 1. La ilustración dice qué carta es. Una de cada tres vueltas la prueba cabeza abajo.
+    if (huellas) {
+      let v = null;
+      try { v = buscarEnImagen(video, marcoEnVideo(), vuelta % 3 === 2); } catch (e) { console.error(e); }
+      if (v && v.nombre === vista?.nombre) { vista = v; vecesVista++; } else if (v) { vista = v; vecesVista = 1; intentos = 0; }
+      else if (vuelta % 3 !== 2 && --vecesVista < 0) { vista = null; vecesVista = 0; }
     }
-    await new Promise((ok) => setTimeout(ok, 150));
+    const segura = vecesVista >= 2 ? vista : null;
+    if (segura) {
+      const opciones = versionesDe(segura);
+      if (opciones.length === 1 || !lectorListo() || intentos >= 4) return mostrarHallada(opciones, true);
+      estado(`Es ${segura.nombre}. Leyendo el código para saber la versión…`);
+    }
+    // 2. El código dice qué versión es.
+    if (!lectorListo()) continue;
+    let r = null;
+    try { r = await leerMarco(video, video.videoWidth, video.videoHeight, marcoEnVideo(), indice); } catch (e) { console.error(e); }
+    if (mio !== turno) return;
+    if (segura) intentos++;
+    if (r && vista && nombreBase(r.cartas[0]) === vista.nombre) return mostrarHallada(r.cartas);
+    if (r && segura) r = null; // el código contradice la ilustración: fue mal leído
+    // Sin apoyo de la ilustración, dos lecturas iguales: un dígito mal leído es otra carta.
+    if (r && r.clave === codigoAnterior) return mostrarHallada(r.cartas);
+    if (r) { codigoAnterior = r.clave; vacias = 0; estado('Leyendo… no muevas el teléfono.'); }
+    else if (!segura && ++vacias > 2) { codigoAnterior = null; estado(vacias > 14 ? 'No logro reconocerla. Buscá más luz, evitá el reflejo o escribí el nombre en Buscar.' : AYUDA); }
   }
 }
-function mostrarHallada(cartas) {
+function mostrarHallada(cartas, porImagen = false) {
   congelarImagen();
   apagarCamara();
   navigator.vibrate?.(60);
@@ -130,7 +166,7 @@ function mostrarHallada(cartas) {
   const caja = $('hallada');
   caja.replaceChildren(el('div', { class: 'pila' },
     el('p', { class: 'suave', role: 'status' }, 'Carta encontrada'), itemCarta(c),
-    resto.length > 0 && el('div', {}, el('p', { class: 'suave' }, 'Comparten el número. Compará la ilustración:'), el('ul', { class: 'lista' }, ...resto.map((x) => el('li', {}, itemCarta(x))))),
+    resto.length > 0 && el('div', {}, el('p', { class: 'suave' }, porImagen ? 'La reconocí por la ilustración. Si la tuya es otra versión, elegila:' : 'Comparten el número. Compará la ilustración:'), el('ul', { class: 'lista' }, ...resto.map((x) => el('li', {}, itemCarta(x))))),
     el('div', { class: 'fila' },
       el('button', { type: 'button', onclick: encenderCamara }, 'Escanear otra'),
       el('a', { class: 'boton principal', href: `#carta/${c.id}` }, 'Ver ficha'))));
@@ -153,15 +189,26 @@ $('foto').onchange = async (ev) => {
   $('hallada').hidden = true;
   leyendoFoto = true;
   try {
-    await esperarLector();
-    if (mio !== turno) return;
-    estado('Leyendo la foto…');
     const foto = await createImageBitmap(archivo);
-    const r = await leerFoto(foto, foto.width, foto.height, indice);
+    let vista = null, r = null;
+    if (huellas) {
+      estado('Mirando la foto…');
+      await new Promise((ok) => setTimeout(ok, 50)); // deja que se vea el mensaje
+      const razon = horizontal ? 88 / 63 : 63 / 88, w = Math.min(foto.width, foto.height * razon), h = w / razon;
+      vista = buscarEnImagen(foto, { x: (foto.width - w) / 2, y: (foto.height - h) / 2, w, h }, false, BUSQUEDA_FOTO);
+      if (vista && versionesDe(vista).length === 1) { foto.close(); return mostrarHallada(versionesDe(vista), true); }
+    }
+    try {
+      await esperarLector();
+      if (mio !== turno) return;
+      estado('Leyendo el código…');
+      r = await leerFoto(foto, foto.width, foto.height, indice);
+    } catch (e) { if (!vista) throw e; }
     foto.close();
     if (mio !== turno) return;
-    if (r) return mostrarHallada(r.cartas);
-    estado('No encontré el código en la foto. Probá con una más cercana y derecha.');
+    if (r && (!vista || nombreBase(r.cartas[0]) === vista.nombre)) return mostrarHallada(r.cartas);
+    if (vista) return mostrarHallada(versionesDe(vista), true);
+    estado('No reconocí la carta en la foto. Probá con una más cercana y derecha.');
   } catch { if (mio !== turno) return; estado('No pude leer esa foto. Probá con otra o revisá la conexión.'); }
   finally { leyendoFoto = false; }
   $('reintentar').hidden = false;
@@ -254,6 +301,15 @@ document.addEventListener('visibilitychange', () => {
   document.hidden ? apagarCamara() : encenderCamara();
 });
 
+// Si no están, la app sigue funcionando con el código impreso.
+async function cargarHuellas() {
+  try {
+    const r = await fetch('datos/huellas.bin');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const b = abrirBase(await r.arrayBuffer());
+    if (b.ids.every((id) => porId.has(id))) huellas = b;
+  } catch (e) { console.warn('Sin huellas:', e.message); }
+}
 async function iniciar() {
   vista.replaceChildren(el('p', { role: 'status' }, 'Cargando cartas…'));
   try {
@@ -263,6 +319,7 @@ async function iniciar() {
     indice = crearIndice(datos.cartas);
     porId = new Map(datos.cartas.map((c) => [c.id, c]));
     navegar();
+    cargarHuellas();
   } catch (e) {
     console.error(e);
     vista.replaceChildren(el('div', { class: 'pila' }, el('h1', {}, 'No pude cargar las cartas'), el('p', {}, 'Revisá la conexión. Si recién publicaste la app, esperá a que termine la primera descarga de datos.'), el('button', { type: 'button', class: 'principal', onclick: iniciar }, 'Reintentar')));

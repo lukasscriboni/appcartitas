@@ -1,6 +1,6 @@
 # Escáner de cartas Riftbound
 
-App web para el celular: lee el código impreso de la carta con la cámara y muestra datos y precio de TCGplayer. Se instala desde el navegador, sin tienda de aplicaciones.
+App web para el celular: reconoce la carta con la cámara, por la ilustración y el código impreso, y muestra datos y precio de TCGplayer. Se instala desde el navegador, sin tienda de aplicaciones.
 
 ## Publicarla (una sola vez, gratis)
 
@@ -17,7 +17,9 @@ Los precios se actualizan solos una vez por día. Para hacerlo a mano: **Actions
 
 Con Node 22 y Python instalados:
 
+    npm install
     node scripts/bajar-datos.mjs
+    node scripts/bajar-huellas.mjs
     python3 -m http.server 8000 --directory site
 
 Abrí http://localhost:8000. En el celular la cámara solo funciona con la versión publicada, porque necesita https.
@@ -29,9 +31,11 @@ Abrí http://localhost:8000. En el celular la cámara solo funciona con la versi
 | `site/js/app.js` | Pantallas, cámara y navegación |
 | `site/js/lector.js` | Recorte de la imagen y lectura del texto |
 | `site/js/codigo.js` | Pasa el texto leído a una carta |
+| `site/js/imagen.js` | Reconoce la carta por la ilustración |
 | `site/js/coleccion.js` | Colección guardada en el teléfono |
 | `site/estilo.css` | Aspecto |
 | `scripts/bajar-datos.mjs` | Descarga diaria de cartas y precios |
+| `scripts/bajar-huellas.mjs` | Calcula la huella de cada ilustración |
 | `pruebas/` | Pruebas automáticas (`npm test`) |
 
 ## Límites
