@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { crearIndice, buscarCodigo, buscarTexto, otrasVersiones } from '../site/js/codigo.js';
+import { crearIndice, buscarCodigo, confirmarCodigo, buscarTexto, otrasVersiones } from '../site/js/codigo.js';
 import { armarDatos } from '../scripts/transformar.mjs';
 
 const carta = (id, set, numero, nombre = 'Carta ' + id) => ({ id, set, numero, nombre });
@@ -47,4 +47,18 @@ test('transforma los datos de TCGCSV', () => {
   assert.equal(d.cartas[0].texto, 'Uno\ndos & tres');
   assert.equal(d.cartas[0].dominio, 'Fury, Calm');
   assert.deepEqual(d.cartas[0].precios, { Foil: [2.5, null] });
+});
+
+test('entiende el asterisco mal leído de las firmadas', () => {
+  const ix = crearIndice([carta(20, 'VEN', '194/166'), carta(21, 'VEN', '194*/166'), carta(22, 'VEN', '104/166'), carta(23, 'VEN', '149/166')]);
+  const leer = (x) => buscarCodigo(x, ix)?.cartas[0].id;
+  assert.equal(leer('VEN • 194*/166 • EN'), 21);
+  assert.equal(leer('WEN + 1947/166+ El 7'), 21); // lectura real de una carta firmada
+  assert.equal(leer('VEN • 194/166 • EN'), 20);
+  assert.equal(leer('1044 /166'), undefined);
+  // Total borroso: solo vale si la ilustración ya limitó las opciones.
+  const jayce = [20, 21, 23].map((id) => [...ix.porBase.values()].flat().find((x) => x.carta.id === id).carta);
+  assert.equal(leer('- VEN* 1947/1606 E'), undefined);
+  assert.equal(confirmarCodigo('- VEN* 1947/1606 E', jayce, ix).cartas[0].id, 21);
+  assert.equal(confirmarCodigo('VEN * 104/1606', jayce, ix), null);
 });

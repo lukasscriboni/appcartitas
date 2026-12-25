@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planos, huellaCruda, armarBase, abrirBase, buscarImagen, decidir } from '../site/js/imagen.js';
+import { planos, poseRecta, huellaCruda, armarBase, abrirBase, buscarImagen, decidir } from '../site/js/imagen.js';
 
 // Ilustraciones inventadas: manchas de colores distintas para cada carta.
 function pintar(id, w, h, dx = 0, luz = 1) {
@@ -14,16 +14,17 @@ function pintar(id, w, h, dx = 0, luz = 1) {
   return planos(o, w, h);
 }
 const W = 96, H = 134, ids = Array.from({ length: 40 }, (_, i) => i + 1);
-const bytes = armarBase(ids.map((id) => ({ id, huella: huellaCruda(pintar(id, W, H), W / 2, H / 2, W, H) })));
+const bytes = armarBase(ids.map((id) => ({ id, huella: huellaCruda(pintar(id, W, H), poseRecta(W / 2, H / 2, W, H)) })));
 const base = abrirBase(bytes.buffer);
 
 test('encuentra la carta corrida y con otra luz', () => {
   for (const id of [3, 17, 38]) {
-    const r = decidir(buscarImagen(pintar(id, W, H, 3, 0.6), { cx: W / 2, cy: H / 2, an: W, al: H }, base), String);
+    const [r] = decidir(buscarImagen(pintar(id, W, H, 3, 0.6), { cx: W / 2, cy: H / 2, an: W, al: H }, base), String);
     assert.equal(r?.nombre, String(id));
+    assert.ok(r.segura);
   }
 });
-test('no elige nada ante una imagen lisa', () => {
+test('no da por segura una imagen lisa', () => {
   const lisa = planos(new Uint8ClampedArray(W * H * 4).fill(120), W, H);
-  assert.equal(decidir(buscarImagen(lisa, { cx: W / 2, cy: H / 2, an: W, al: H }, base), String), null);
+  assert.ok(!decidir(buscarImagen(lisa, { cx: W / 2, cy: H / 2, an: W, al: H }, base), String)[0]?.segura);
 });

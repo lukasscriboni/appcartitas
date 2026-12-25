@@ -2,7 +2,7 @@
 // y entre corridas baja únicamente las cartas nuevas.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import sharp from 'sharp';
-import { planos, huellaCruda, armarBase, ANCHO_CARTA, LARGO } from '../site/js/imagen.js';
+import { planos, poseRecta, huellaCruda, armarBase, ANCHO_CARTA, LARGO } from '../site/js/imagen.js';
 
 const VERSION = 'v2-' + LARGO;
 const cache = new URL('../.cache/', import.meta.url), datos = new URL('../site/datos/', import.meta.url);
@@ -18,7 +18,7 @@ export async function huellaDeImagen(bytes) {
   // Las imágenes horizontales se giran para que todas las huellas queden verticales.
   const w = horizontal ? Math.round((ANCHO_CARTA * 88) / 63) : ANCHO_CARTA, h = horizontal ? ANCHO_CARTA : Math.round((ANCHO_CARTA * 88) / 63);
   const px = await sharp(bytes).resize(w, h, { fit: 'fill' }).flatten({ background: '#000' }).ensureAlpha().raw().toBuffer();
-  return huellaCruda(planos(px, w, h), w / 2, h / 2, Math.min(w, h), Math.max(w, h), horizontal ? Math.PI / 2 : 0);
+  return huellaCruda(planos(px, w, h), poseRecta(w / 2, h / 2, Math.min(w, h), Math.max(w, h), horizontal ? Math.PI / 2 : 0));
 }
 
 async function principal() {

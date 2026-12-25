@@ -1,13 +1,13 @@
 import { crearIndice, buscarTexto, otrasVersiones, nombreBase } from './codigo.js';
-import { prepararLector, lectorListo, porcentaje, leerMarco, leerFoto } from './lector.js';
-import { planos, abrirBase, buscarImagen, decidir, ANCHO_CARTA, BUSQUEDA_FOTO } from './imagen.js';
+import { prepararLector, lectorListo, porcentaje, leerMarco, leerPose, leerFoto } from './lector.js';
+import { decidir, ANCHO_CARTA } from './imagen.js';
 import * as coleccion from './coleccion.js';
 
 const $ = (id) => document.getElementById(id);
 const vista = $('vista'), video = $('video');
 const NOMBRES = { Normal: 'Normal', Foil: 'Foil' };
 const dinero = (n) => (n == null ? 'Sin precio' : 'US$ ' + n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-let datos = null, indice = null, huellas = null, porId = new Map();
+let datos = null, indice = null, huellas = false, porId = new Map();
 
 // el('p', { class: 'x' }, 'texto', otroElemento): arma HTML sin interpretar texto ajeno.
 function el(tipo, atributos = {}, ...hijos) {
@@ -103,19 +103,33 @@ async function encenderCamara() {
   try { await video.play(); } catch { /* cambió de pantalla mientras abría */ }
   if (mio === turno) escanear(mio);
 }
-// Marco de la carta con el lado corto primero; en horizontal la carta está girada.
-function buscarEnImagen(fuente, m, invertida, posiciones) {
-  const corto = Math.min(m.w, m.h), largo = Math.max(m.w, m.h), k = ANCHO_CARTA / corto, borde = posiciones ? 0 : 0.15 * largo;
-  const w = Math.round((m.w + 2 * borde) * k), h = Math.round((m.h + 2 * borde) * k);
-  lienzo.width = w; lienzo.height = h;
-  const g = lienzo.getContext('2d', { willReadFrequently: true });
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(fuente, m.x - borde, m.y - borde, m.w + 2 * borde, m.h + 2 * borde, 0, 0, w, h);
-  const img = planos(g.getImageData(0, 0, w, h).data, w, h);
-  const giro = (horizontal ? Math.PI / 2 : 0) + (invertida ? Math.PI : 0);
-  return decidir(buscarImagen(img, { cx: w / 2, cy: h / 2, an: corto * k, al: largo * k, giro }, huellas, posiciones && { posiciones }), (id) => nombreBase(porId.get(id)));
+const nuevoLienzo = (w = 1, h = 1) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+const cuadro = nuevoLienzo(), chico = nuevoLienzo();
+const obrero = { w: null, n: 0, espera: new Map() };
+function pedir(mensaje, transferir = []) {
+  return new Promise((ok, mal) => { const n = ++obrero.n; obrero.espera.set(n, [ok, mal]); obrero.w.postMessage({ n, ...mensaje }, transferir); });
 }
-const lienzo = document.createElement('canvas');
+function copiarCuadro(fuente, w, h) {
+  cuadro.width = w; cuadro.height = h;
+  cuadro.getContext('2d', { willReadFrequently: true }).drawImage(fuente, 0, 0, w, h);
+}
+// Busca en `cuadro` la carta que se espera en el marco m. Devuelve las candidatas de decidir().
+async function buscarEnCuadro(m, { invertida = false, foto = false } = {}) {
+  const corto = Math.min(m.w, m.h), largo = Math.max(m.w, m.h), k = (foto ? 128 : ANCHO_CARTA) / corto, borde = foto ? 0 : 0.15 * largo;
+  const x = Math.max(0, m.x - borde), y = Math.max(0, m.y - borde), x1 = Math.min(cuadro.width, m.x + m.w + borde), y1 = Math.min(cuadro.height, m.y + m.h + borde);
+  chico.width = Math.round((x1 - x) * k); chico.height = Math.round((y1 - y) * k);
+  const g = chico.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(cuadro, x, y, x1 - x, y1 - y, 0, 0, chico.width, chico.height);
+  const { data } = g.getImageData(0, 0, chico.width, chico.height);
+  const marco = { cx: (m.x + m.w / 2 - x) * k, cy: (m.y + m.h / 2 - y) * k, an: corto * k, al: largo * k, giro: (horizontal ? Math.PI / 2 : 0) + (invertida ? Math.PI : 0) };
+  const lista = decidir(await pedir({ data, w: chico.width, h: chico.height, marco, foto }, [data.buffer]), (id) => nombreBase(porId.get(id)));
+  for (const v of lista) {
+    const P = v.pose;
+    v.pose = { cx: P.cx / k + x, cy: P.cy / k + y, ux: P.ux / k, uy: P.uy / k, vx: P.vx / k, vy: P.vy / k, p: P.p, q: P.q };
+  }
+  return lista;
+}
 // Primero las que más se parecen; después, las demás versiones con el mismo nombre.
 const versionesDe = (v) => [...new Set([...v.ids.map((id) => porId.get(id)), ...datos.cartas.filter((c) => nombreBase(c) === v.nombre)])];
 
@@ -131,10 +145,14 @@ async function escanear(mio) {
     if (mio !== turno) return;
     if (fallo && !huellas) { estado('No pude descargar el lector. Revisá la conexión y probá de nuevo.'); $('reintentar').hidden = false; return; }
     if (!video.videoWidth) continue;
+    copiarCuadro(video, video.videoWidth, video.videoHeight);
+    const m = marcoEnVideo();
+    let v = null, posible = null;
     // 1. La ilustración dice qué carta es. Una de cada tres vueltas la prueba cabeza abajo.
     if (huellas) {
-      let v = null;
-      try { v = buscarEnImagen(video, marcoEnVideo(), vuelta % 3 === 2); } catch (e) { console.error(e); }
+      try { [posible = null] = await buscarEnCuadro(m, { invertida: vuelta % 3 === 2 }); } catch (e) { console.error(e); }
+      if (mio !== turno) return;
+      if (posible?.segura) v = posible;
       if (v && v.nombre === vista?.nombre) { vista = v; vecesVista++; } else if (v) { vista = v; vecesVista = 1; intentos = 0; }
       else if (vuelta % 3 !== 2 && --vecesVista < 0) { vista = null; vecesVista = 0; }
     }
@@ -147,10 +165,11 @@ async function escanear(mio) {
     // 2. El código dice qué versión es.
     if (!lectorListo()) continue;
     let r = null;
-    try { r = await leerMarco(video, video.videoWidth, video.videoHeight, marcoEnVideo(), indice); } catch (e) { console.error(e); }
+    try { r = posible?.parecido > 0.6 ? await leerPose(cuadro, posible.pose, versionesDe(posible), indice) : await leerMarco(cuadro, cuadro.width, cuadro.height, m, indice); } catch (e) { console.error(e); }
     if (mio !== turno) return;
-    if (segura) intentos++;
-    if (r && vista && nombreBase(r.cartas[0]) === vista.nombre) return mostrarHallada(r.cartas);
+    if (segura && v) intentos++;
+    // Ilustración y código, por separado, dicen lo mismo: no hace falta más.
+    if (r && [vista?.nombre, posible?.nombre].includes(nombreBase(r.cartas[0]))) return mostrarHallada(r.cartas);
     if (r && segura) r = null; // el código contradice la ilustración: fue mal leído
     // Sin apoyo de la ilustración, dos lecturas iguales: un dígito mal leído es otra carta.
     if (r && r.clave === codigoAnterior) return mostrarHallada(r.cartas);
@@ -163,10 +182,12 @@ function mostrarHallada(cartas, porImagen = false) {
   apagarCamara();
   navigator.vibrate?.(60);
   const [c, ...resto] = cartas;
+  const hayFirmada = cartas.some((x) => x.numero.includes('*'));
   const caja = $('hallada');
   caja.replaceChildren(el('div', { class: 'pila' },
     el('p', { class: 'suave', role: 'status' }, 'Carta encontrada'), itemCarta(c),
     resto.length > 0 && el('div', {}, el('p', { class: 'suave' }, porImagen ? 'La reconocí por la ilustración. Si la tuya es otra versión, elegila:' : 'Comparten el número. Compará la ilustración:'), el('ul', { class: 'lista' }, ...resto.map((x) => el('li', {}, itemCarta(x))))),
+    hayFirmada && resto.length > 0 && el('p', { class: 'aviso' }, 'Hay una versión firmada con otro precio: lleva la firma del artista y un * en el número.'),
     el('div', { class: 'fila' },
       el('button', { type: 'button', onclick: encenderCamara }, 'Escanear otra'),
       el('a', { class: 'boton principal', href: `#carta/${c.id}` }, 'Ver ficha'))));
@@ -190,24 +211,31 @@ $('foto').onchange = async (ev) => {
   leyendoFoto = true;
   try {
     const foto = await createImageBitmap(archivo);
-    let vista = null, r = null;
+    let candidatas = [], r = null;
     if (huellas) {
       estado('Mirando la foto…');
-      await new Promise((ok) => setTimeout(ok, 50)); // deja que se vea el mensaje
-      const razon = horizontal ? 88 / 63 : 63 / 88, w = Math.min(foto.width, foto.height * razon), h = w / razon;
-      vista = buscarEnImagen(foto, { x: (foto.width - w) / 2, y: (foto.height - h) / 2, w, h }, false, BUSQUEDA_FOTO);
-      if (vista && versionesDe(vista).length === 1) { foto.close(); return mostrarHallada(versionesDe(vista), true); }
+      const e = Math.min(1, 3200 / Math.max(foto.width, foto.height)), razon = horizontal ? 88 / 63 : 63 / 88;
+      copiarCuadro(foto, Math.round(foto.width * e), Math.round(foto.height * e));
+      const w = Math.min(cuadro.width, cuadro.height * razon), h = w / razon, m = { x: (cuadro.width - w) / 2, y: (cuadro.height - h) / 2, w, h };
+      candidatas = await buscarEnCuadro(m, { foto: true });
+      if (mio !== turno) return;
+      if (candidatas[0]?.segura && versionesDe(candidatas[0]).length === 1) return mostrarHallada(versionesDe(candidatas[0]), true);
     }
     try {
       await esperarLector();
       if (mio !== turno) return;
       estado('Leyendo el código…');
-      r = await leerFoto(foto, foto.width, foto.height, indice);
-    } catch (e) { if (!vista) throw e; }
+      for (const c of candidatas) {
+        const leido = await leerPose(cuadro, c.pose, versionesDe(c), indice);
+        if (mio !== turno) return;
+        if (leido && nombreBase(leido.cartas[0]) === c.nombre) return mostrarHallada(leido.cartas);
+      }
+      if (!candidatas[0]?.segura) r = await leerFoto(foto, foto.width, foto.height, indice);
+    } catch (e) { if (!candidatas[0]?.segura) throw e; }
     foto.close();
     if (mio !== turno) return;
-    if (r && (!vista || nombreBase(r.cartas[0]) === vista.nombre)) return mostrarHallada(r.cartas);
-    if (vista) return mostrarHallada(versionesDe(vista), true);
+    if (r) return mostrarHallada(r.cartas);
+    if (candidatas[0]?.segura) return mostrarHallada(versionesDe(candidatas[0]), true);
     estado('No reconocí la carta en la foto. Probá con una más cercana y derecha.');
   } catch { if (mio !== turno) return; estado('No pude leer esa foto. Probá con otra o revisá la conexión.'); }
   finally { leyendoFoto = false; }
@@ -306,8 +334,12 @@ async function cargarHuellas() {
   try {
     const r = await fetch('datos/huellas.bin');
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const b = abrirBase(await r.arrayBuffer());
-    if (b.ids.every((id) => porId.has(id))) huellas = b;
+    const base = await r.arrayBuffer();
+    obrero.w = new Worker('js/obrero.js', { type: 'module' });
+    obrero.w.onmessage = ({ data: m }) => { const [ok, mal] = obrero.espera.get(m.n); obrero.espera.delete(m.n); m.error ? mal(new Error(m.error)) : ok(m.res); };
+    obrero.w.onerror = () => { huellas = false; for (const [, mal] of obrero.espera.values()) mal(new Error('Falló la comparación')); obrero.espera.clear(); };
+    const ids = await pedir({ base }, [base]);
+    huellas = ids.every((id) => porId.has(id));
   } catch (e) { console.warn('Sin huellas:', e.message); }
 }
 async function iniciar() {

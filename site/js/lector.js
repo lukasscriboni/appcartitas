@@ -1,5 +1,6 @@
 // Lee el código impreso con Tesseract (corre en el teléfono: las fotos no salen de ahí).
-import { buscarCodigo } from './codigo.js';
+import { buscarCodigo, confirmarCodigo } from './codigo.js';
+import { punto, enderezar } from './imagen.js';
 
 const SCRIPT = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const NUCLEO = 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1';
@@ -102,16 +103,34 @@ export function preparar(fuente, r, anchoFinal, invertir) {
   return c;
 }
 
+async function leerTira(fuente, r, interpretar) {
+  for (const invertir of [true, false]) {
+    const hallado = interpretar(await reconocer(preparar(fuente, r, 1100, invertir), BLOQUE));
+    if (hallado) return hallado;
+  }
+  return null;
+}
+
 // marco = rectángulo de la carta en píxeles de la fuente. El código va abajo a la izquierda.
 export async function leerMarco(fuente, ancho, alto, marco, indice) {
   const x = Math.max(0, marco.x - marco.w * 0.02), y = Math.max(0, marco.y + marco.h * 0.9);
   const r = { x, y, w: Math.min(ancho - x, marco.w * 0.56), h: Math.min(alto - y, marco.h * 0.125) };
-  if (r.w < 20 || r.h < 8) return null;
-  for (const invertir of [true, false]) {
-    const hallado = buscarCodigo(await reconocer(preparar(fuente, r, 1100, invertir), BLOQUE), indice);
-    if (hallado) return hallado;
-  }
-  return null;
+  return r.w < 20 || r.h < 8 ? null : leerTira(fuente, r, (t) => buscarCodigo(t, indice));
+}
+
+// Igual, pero sabiendo la pose exacta de la carta: endereza la tira del código antes de leerla.
+export async function leerPose(lienzo, pose, versiones, indice) {
+  const zona = [-0.03, 0.905, 0.55, 1.02], an = 1100, al = Math.round((an * (zona[3] - zona[1]) * 88) / ((zona[2] - zona[0]) * 63));
+  const esquinas = [[0, 1], [2, 1], [2, 3], [0, 3]].map(([a, b]) => punto(pose, zona[a] - 0.5, zona[b] - 0.5));
+  const xs = esquinas.map((e) => e[0]), ys = esquinas.map((e) => e[1]);
+  const x = Math.max(0, Math.floor(Math.min(...xs)) - 2), y = Math.max(0, Math.floor(Math.min(...ys)) - 2);
+  const w = Math.min(lienzo.width, Math.ceil(Math.max(...xs)) + 2) - x, h = Math.min(lienzo.height, Math.ceil(Math.max(...ys)) + 2) - y;
+  if (w < 20 || h < 8) return null;
+  const { data } = lienzo.getContext('2d', { willReadFrequently: true }).getImageData(x, y, w, h);
+  const tira = document.createElement('canvas');
+  tira.width = an; tira.height = al;
+  tira.getContext('2d').putImageData(new ImageData(enderezar({ data, w, h }, { ...pose, cx: pose.cx - x, cy: pose.cy - y }, zona, an, al), an, al), 0, 0);
+  return leerTira(tira, { x: 0, y: 0, w: an, h: al }, (t) => confirmarCodigo(t, versiones, indice) ?? buscarCodigo(t, indice));
 }
 
 // Foto suelta: no se sabe dónde quedó la carta, así que se recorre por zonas.

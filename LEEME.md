@@ -32,6 +32,7 @@ Abrí http://localhost:8000. En el celular la cámara solo funciona con la versi
 | `site/js/lector.js` | Recorte de la imagen y lectura del texto |
 | `site/js/codigo.js` | Pasa el texto leído a una carta |
 | `site/js/imagen.js` | Reconoce la carta por la ilustración |
+| `site/js/obrero.js` | Hace esa comparación en segundo plano |
 | `site/js/coleccion.js` | Colección guardada en el teléfono |
 | `site/estilo.css` | Aspecto |
 | `scripts/bajar-datos.mjs` | Descarga diaria de cartas y precios |
