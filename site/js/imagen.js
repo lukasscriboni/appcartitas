@@ -17,13 +17,12 @@ export function planos(rgba, w, h) {
 }
 
 // Promedia cada celda de un rectángulo con centro (cx, cy), tamaño (an, al) y giro en radianes.
-export function huellaCruda(img, cx, cy, an, al, giro = 0, horizontal = false) {
-  const cols = horizontal ? FILAS : COLS, filas = horizontal ? COLS : FILAS;
+export function huellaCruda(img, cx, cy, an, al, giro = 0) {
   const v = new Float32Array(LARGO), cos = Math.cos(giro), sen = Math.sin(giro), { w, h, c } = img;
-  for (let f = 0, k = 0; f < filas; f++) for (let q = 0; q < cols; q++, k++) {
+  for (let f = 0, k = 0; f < FILAS; f++) for (let q = 0; q < COLS; q++, k++) {
     let y = 0, a = 0, b = 0;
     for (const pf of PUNTOS) for (const pq of PUNTOS) {
-      const u = ((q + 0.5 + pq) / cols - 0.5) * an, t = ((f + 0.5 + pf) / filas - 0.5) * al;
+      const u = ((q + 0.5 + pq) / COLS - 0.5) * an, t = ((f + 0.5 + pf) / FILAS - 0.5) * al;
       let px = Math.round(cx + u * cos - t * sen - 0.5), py = Math.round(cy + u * sen + t * cos - 0.5);
       px = px < 0 ? 0 : px >= w ? w - 1 : px; py = py < 0 ? 0 : py >= h ? h - 1 : py;
       const i = py * w + px;
@@ -53,19 +52,19 @@ function centrar(v, media) {
   return v;
 }
 
-// items: [{ id, horizontal, huella }]. Restar la media quita lo que todas las cartas comparten (marco, caja de texto).
+// items: [{ id, huella }]. Restar la media quita lo que todas las cartas comparten (marco, caja de texto).
 export function armarBase(items) {
   const media = new Float32Array(LARGO), n = items.length;
   for (const it of items) for (let i = 0; i < LARGO; i++) media[i] += it.huella[i] / n;
   const cabeza = new Int32Array([n, LARGO]), ids = Int32Array.from(items, (i) => i.id);
-  const datos = new Int8Array(n * LARGO), acostada = Uint8Array.from(items, (i) => (i.horizontal ? 1 : 0));
+  const datos = new Int8Array(n * LARGO);
   items.forEach((it, k) => {
     const v = centrar(Float32Array.from(it.huella), media);
     let max = 0;
     for (const x of v) max = Math.max(max, Math.abs(x));
     for (let i = 0; i < LARGO; i++) datos[k * LARGO + i] = Math.round((v[i] / max) * 127);
   });
-  const partes = [cabeza, ids, media, datos, acostada].map((a) => new Uint8Array(a.buffer));
+  const partes = [cabeza, ids, media, datos].map((a) => new Uint8Array(a.buffer));
   const todo = new Uint8Array(partes.reduce((t, p) => t + p.length, 0));
   let d = 0;
   for (const p of partes) { todo.set(p, d); d += p.length; }
@@ -76,10 +75,10 @@ export function abrirBase(buffer) {
   const [n, largo] = new Int32Array(buffer, 0, 2);
   if (largo !== LARGO) throw new Error('Huellas de otra versión');
   const ids = new Int32Array(buffer, 8, n), media = new Float32Array(buffer, 8 + 4 * n, LARGO);
-  const d = 8 + 4 * n + 4 * LARGO, datos = new Int8Array(buffer, d, n * LARGO), acostada = new Uint8Array(buffer, d + n * LARGO, n);
+  const d = 8 + 4 * n + 4 * LARGO, datos = new Int8Array(buffer, d, n * LARGO);
   const inv = new Float32Array(n);
   for (let k = 0; k < n; k++) { let s = 0; for (let i = k * LARGO; i < (k + 1) * LARGO; i++) s += datos[i] * datos[i]; inv[k] = 1 / Math.sqrt(s); }
-  return { n, ids, media, datos, acostada, inv };
+  return { n, ids, media, datos, inv };
 }
 
 const parecido = (base, k, v) => { let s = 0; const { datos } = base; for (let i = 0, j = k * LARGO; i < LARGO; i++, j++) s += datos[j] * v[i]; return s * base.inv[k]; };
@@ -87,14 +86,18 @@ const parecido = (base, k, v) => { let s = 0; const { datos } = base; for (let i
 export const BUSQUEDA_MARCO = [];
 for (const e of [0.86, 0.94, 1.02]) for (const x of [-0.05, 0, 0.05]) for (const y of [-0.04, 0, 0.04]) BUSQUEDA_MARCO.push([x, y, e]);
 
-// marco: { cx, cy, an, al } de la carta en la imagen. Devuelve [{ id, parecido }] de mayor a menor.
-export function buscarImagen(img, marco, base, { horizontal = false, posiciones = BUSQUEDA_MARCO, omitir = null, finalistas = 14 } = {}) {
-  const mirar = (p) => centrar(huellaCruda(img, marco.cx + p[0] * marco.an, marco.cy + p[1] * marco.al, marco.an * p[2], marco.al * p[2] * (p[4] ?? 1), p[3] ?? 0, horizontal), base.media);
+// Foto suelta: la carta puede estar corrida o más chica.
+export const BUSQUEDA_FOTO = [];
+for (const e of [1, 0.9, 0.8, 0.7, 0.6, 0.5]) for (const x of [-0.24, -0.16, -0.08, 0, 0.08, 0.16, 0.24]) for (const y of [-0.24, -0.16, -0.08, 0, 0.08, 0.16, 0.24]) BUSQUEDA_FOTO.push([x, y, e]);
+
+// marco: { cx, cy, an, al, giro } de la carta en la imagen (an = lado corto; giro en radianes).
+// Devuelve [{ id, parecido }] de mayor a menor.
+export function buscarImagen(img, marco, base, { posiciones = BUSQUEDA_MARCO, omitir = null, finalistas = 14 } = {}) {
+  const mirar = (p) => centrar(huellaCruda(img, marco.cx + p[0] * marco.an, marco.cy + p[1] * marco.al, marco.an * p[2], marco.al * p[2] * (p[4] ?? 1), (marco.giro ?? 0) + (p[3] ?? 0)), base.media);
   const mejor = new Float32Array(base.n).fill(-1), donde = new Int32Array(base.n);
   posiciones.forEach((p, q) => {
     const v = mirar(p);
     for (let k = 0; k < base.n; k++) {
-      if (base.acostada[k] !== (horizontal ? 1 : 0)) continue;
       const s = parecido(base, k, v);
       if (s > mejor[k]) { mejor[k] = s; donde[k] = q; }
     }
@@ -112,4 +115,12 @@ export function buscarImagen(img, marco, base, { horizontal = false, posiciones 
     return { id: base.ids[k], parecido: s };
   });
   return res.sort((a, b) => b.parecido - a.parecido);
+}
+
+// Decide si el resultado es confiable: tiene que parecerse y sacarle ventaja a las cartas de otro nombre.
+export function decidir(res, nombre) {
+  if (!res.length || res[0].parecido < 0.6) return null;
+  const n = nombre(res[0].id), otra = res.find((r) => nombre(r.id) !== n);
+  if (res[0].parecido - (otra?.parecido ?? 0) < 0.12) return null;
+  return { nombre: n, ids: res.filter((r) => nombre(r.id) === n).map((r) => r.id) };
 }

@@ -27,8 +27,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm install --no-audit --no-fund
       - run: node --test pruebas/*.test.mjs
       - run: node scripts/bajar-datos.mjs
+      - uses: actions/cache@v4
+        with:
+          path: .cache
+          key: huellas-${{ github.run_id }}
+          restore-keys: huellas-
+      - run: node scripts/bajar-huellas.mjs
+        continue-on-error: true
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

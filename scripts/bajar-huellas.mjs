@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { planos, huellaCruda, armarBase, ANCHO_CARTA, LARGO } from '../site/js/imagen.js';
 
-const VERSION = 'v1-' + LARGO;
+const VERSION = 'v2-' + LARGO;
 const cache = new URL('../.cache/', import.meta.url), datos = new URL('../site/datos/', import.meta.url);
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -15,9 +15,10 @@ export async function bajarImagen(url) {
 }
 export async function huellaDeImagen(bytes) {
   const m = await sharp(bytes).metadata(), horizontal = m.width > m.height;
+  // Las imágenes horizontales se giran para que todas las huellas queden verticales.
   const w = horizontal ? Math.round((ANCHO_CARTA * 88) / 63) : ANCHO_CARTA, h = horizontal ? ANCHO_CARTA : Math.round((ANCHO_CARTA * 88) / 63);
   const px = await sharp(bytes).resize(w, h, { fit: 'fill' }).flatten({ background: '#000' }).ensureAlpha().raw().toBuffer();
-  return { horizontal, huella: huellaCruda(planos(px, w, h), w / 2, h / 2, w, h, 0, horizontal) };
+  return huellaCruda(planos(px, w, h), w / 2, h / 2, Math.min(w, h), Math.max(w, h), horizontal ? Math.PI / 2 : 0);
 }
 
 async function principal() {
@@ -34,15 +35,15 @@ async function principal() {
   await Promise.all([0, 1, 2, 3].map(async () => {
     for (let c; (c = pendientes.shift());) {
       try {
-        const { horizontal, huella } = await huellaDeImagen(await bajarImagen(c.imagen));
-        huellas[c.id] = { url: c.imagen, horizontal, huella: Array.from(huella, (x) => Math.round(x * 1e4) / 1e4) };
+        const huella = await huellaDeImagen(await bajarImagen(c.imagen));
+        huellas[c.id] = { url: c.imagen, huella: Array.from(huella, (x) => Math.round(x * 1e4) / 1e4) };
       } catch (e) { if (fallas++ < 5) console.log(`${c.set} ${c.numero}: ${e.message}`); }
       if (fallas > 100 && !Object.keys(huellas).length) return; // el servidor no quiere: no insistir
       await espera(50);
     }
   }));
   const items = Object.entries(huellas).map(([id, h]) => ({ id: Number(id), ...h }));
-  console.log(`Listo: ${items.length} huellas, ${fallas} sin imagen, ${items.filter((i) => i.horizontal).length} horizontales`);
+  console.log(`Listo: ${items.length} huellas, ${fallas} sin imagen`);
   if (!items.length) return; // la app sigue funcionando con el código
   await mkdir(cache, { recursive: true });
   await writeFile(new URL('huellas.json', cache), JSON.stringify({ version: VERSION, huellas }));

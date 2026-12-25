@@ -61,6 +61,9 @@ function elegir(indice, base, variante, set) {
   return { clave: String(cartas[0].id), cartas };
 }
 
+// "Jinx, Rebel (Signature)" -> "Jinx, Rebel"
+export const nombreBase = (c) => c.nombre.replace(/\s*\(.*$/, '');
+
 // Las otras impresiones que comparten número (alternativa, firmada, promo).
 export function otrasVersiones(carta, indice) {
   const s = separarNumero(carta.numero);

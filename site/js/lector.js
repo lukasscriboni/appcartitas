@@ -10,7 +10,10 @@ let preparando = null;
 let cola = Promise.resolve();
 let avance = null; // porcentaje de la primera descarga; null si no hay que descargar
 
+let listo = false;
+
 export const porcentaje = () => avance;
+export const lectorListo = () => listo;
 
 // Mismo control que hace Tesseract.js para elegir la variante rápida (SIMD).
 const conSimd = () => WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]));
@@ -56,6 +59,7 @@ export function prepararLector(alAvanzar = () => {}) {
     const w = await globalThis.Tesseract.createWorker('eng', 1, { corePath: NUCLEO, langPath: IDIOMA });
     await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabc0123456789/*-• ' });
     try { localStorage.setItem(YA_BAJADO, '1'); } catch { /* modo privado */ }
+    listo = true;
     return w;
   })().catch((e) => { preparando = null; avance = null; throw e; });
   return preparando;

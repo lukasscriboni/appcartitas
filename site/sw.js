@@ -1,6 +1,6 @@
 // Deja la app usable sin conexión: primero la red, y si falla, la última copia.
-const CACHE = 'escaner-v1';
-const BASE = ['./', 'index.html', 'estilo.css', 'js/app.js', 'js/codigo.js', 'js/lector.js', 'js/coleccion.js', 'manifest.webmanifest'];
+const CACHE = 'escaner-v2';
+const BASE = ['./', 'index.html', 'estilo.css', 'js/app.js', 'js/codigo.js', 'js/lector.js', 'js/coleccion.js', 'js/imagen.js', 'manifest.webmanifest'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(BASE)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
